@@ -1,13 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../data/data_contoh.dart';
+import '../data/pengiriman_repository.dart';
 import '../model/barang.dart';
+import '../model/pelanggan.dart';
 import '../model/pengiriman.dart';
 
 class FormPengirimanPage extends StatefulWidget {
-  final List<String> daftarResiAda;
+  final List<String>? daftarResiAda;
+  final PengirimanRepository? repository;
 
-  const FormPengirimanPage({super.key, this.daftarResiAda = const []});
+  const FormPengirimanPage({
+    super.key,
+    this.daftarResiAda,
+    this.repository,
+  });
 
   @override
   State<FormPengirimanPage> createState() => _FormPengirimanPageState();
@@ -20,8 +27,15 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
   final _beratC = TextEditingController();
   final _hargaC = TextEditingController();
   final _jumlahC = TextEditingController();
+  final _namaPenerimaC = TextEditingController();
+  final _teleponC = TextEditingController();
+  final _alamatC = TextEditingController();
   String _kotaTujuan = 'Surabaya';
   DateTime _tanggalKirim = DateTime.now();
+  bool _sedangMenyimpan = false;
+
+  PengirimanRepository get _repo =>
+      widget.repository ?? PengirimanRepository.instance;
 
   @override
   void dispose() {
@@ -30,6 +44,9 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
     _beratC.dispose();
     _hargaC.dispose();
     _jumlahC.dispose();
+    _namaPenerimaC.dispose();
+    _teleponC.dispose();
+    _alamatC.dispose();
     super.dispose();
   }
 
@@ -46,9 +63,8 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
     if (!pola.hasMatch(resi)) {
       return 'Format resi harus SLG-TAHUN-NOMOR, contoh SLG-2026-0010';
     }
-    final listResi = widget.daftarResiAda.isNotEmpty
-        ? widget.daftarResiAda
-        : dataPengiriman.map((p) => p.resi).toList();
+    final listResi =
+        widget.daftarResiAda ?? dataPengiriman.map((p) => p.resi).toList();
     if (listResi.contains(resi)) {
       return 'Nomor resi sudah terdaftar, gunakan nomor lain';
     }
@@ -75,6 +91,19 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
     return null;
   }
 
+  String? _validasiTelepon(String? v) {
+    final dasar = _wajib(v, 'Nomor telepon');
+    if (dasar != null) return dasar;
+    final bersih = v!.trim();
+    if (!RegExp(r'^\d+$').hasMatch(bersih)) {
+      return 'Nomor telepon hanya boleh berisi angka';
+    }
+    if (bersih.length < 10) {
+      return 'Nomor telepon minimal 10 digit angka';
+    }
+    return null;
+  }
+
   String? _validasiTanggal() {
     final batas = DateTime.now().subtract(const Duration(days: 1));
     if (_tanggalKirim.isBefore(batas)) {
@@ -93,7 +122,7 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
     if (hasil != null) setState(() => _tanggalKirim = hasil);
   }
 
-  void _simpan() {
+  Future<void> _simpan() async {
     final pesanTanggal = _validasiTanggal();
     if (!_formKey.currentState!.validate() || pesanTanggal != null) {
       if (pesanTanggal != null) {
@@ -104,32 +133,51 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
       return;
     }
 
-    final berat = double.parse(_beratC.text.trim().replaceAll(',', '.'));
+    setState(() => _sedangMenyimpan = true);
+    try {
+      final berat = double.parse(_beratC.text.trim().replaceAll(',', '.'));
 
-    final pengiriman = Pengiriman(
-      resi: _resiC.text.trim().toUpperCase(),
-      asal: gudangBandung,
-      kotaTujuan: _kotaTujuan,
-      barang: Barang(
-        kode: 'B-${DateTime.now().millisecondsSinceEpoch % 10000}',
-        nama: _namaBarangC.text.trim(),
-        hargaSatuan: double.parse(_hargaC.text.trim()),
-        beratKg: berat,
-      ),
-      jumlah: int.parse(_jumlahC.text.trim()),
-      tanggalKirim: _tanggalKirim,
-      status: 'Menunggu Pickup',
-    );
+      final pengiriman = Pengiriman(
+        resi: _resiC.text.trim().toUpperCase(),
+        asal: gudangBandung,
+        kotaTujuan: _kotaTujuan,
+        barang: Barang(
+          kode: 'B-${DateTime.now().millisecondsSinceEpoch % 10000}',
+          nama: _namaBarangC.text.trim(),
+          hargaSatuan: double.parse(_hargaC.text.trim()),
+          beratKg: berat,
+        ),
+        jumlah: int.parse(_jumlahC.text.trim()),
+        tanggalKirim: _tanggalKirim,
+        pelanggan: Pelanggan(
+          kode: 'PLG-${DateTime.now().millisecondsSinceEpoch % 10000}',
+          nama: _namaPenerimaC.text.trim(),
+          telepon: _teleponC.text.trim(),
+          alamat: _alamatC.text.trim(),
+        ),
+        status: 'Menunggu Pickup',
+      );
 
-    Navigator.pop(context, pengiriman);
+      await _repo.simpan(pengiriman);
+      if (!mounted) return;
+      Navigator.pop(context, pengiriman);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _sedangMenyimpan = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal menyimpan pengiriman: $e')));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     const kota = ['Surabaya', 'Makassar', 'Medan', 'Denpasar', 'Jayapura'];
+    final tema = Theme.of(context);
+    final skema = tema.colorScheme;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF9FAFB),
+      backgroundColor: tema.scaffoldBackgroundColor,
       appBar: AppBar(title: const Text('Pengiriman Baru')),
       body: Form(
         key: _formKey,
@@ -139,12 +187,12 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
           children: [
             TextFormField(
               controller: _resiC,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Nomor Resi',
                 hintText: 'SLG-2026-0010',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: skema.surfaceContainerLow,
               ),
               textCapitalization: TextCapitalization.characters,
               validator: _validasiResi,
@@ -152,23 +200,23 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
             const SizedBox(height: 12),
             TextFormField(
               controller: _namaBarangC,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Nama Barang',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: skema.surfaceContainerLow,
               ),
               validator: (v) => _wajib(v, 'Nama barang'),
             ),
             const SizedBox(height: 12),
             TextFormField(
               controller: _beratC,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Berat Barang (kg)',
                 hintText: 'Contoh: 1.5 atau 2',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: skema.surfaceContainerLow,
               ),
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
@@ -181,11 +229,11 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
             const SizedBox(height: 12),
             TextFormField(
               controller: _hargaC,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Harga Satuan (Rp)',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: skema.surfaceContainerLow,
               ),
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -194,11 +242,11 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
             const SizedBox(height: 12),
             TextFormField(
               controller: _jumlahC,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Jumlah',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: skema.surfaceContainerLow,
               ),
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -207,11 +255,11 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: _kotaTujuan,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Kota Tujuan',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
                 filled: true,
-                fillColor: Colors.white,
+                fillColor: skema.surfaceContainerLow,
               ),
               items: kota
                   .map((k) => DropdownMenuItem(value: k, child: Text(k)))
@@ -219,14 +267,51 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
               onChanged: (v) => setState(() => _kotaTujuan = v!),
             ),
             const SizedBox(height: 12),
+            TextFormField(
+              controller: _namaPenerimaC,
+              decoration: InputDecoration(
+                labelText: 'Nama Penerima',
+                border: const OutlineInputBorder(),
+                filled: true,
+                fillColor: skema.surfaceContainerLow,
+              ),
+              validator: (v) => _wajib(v, 'Nama penerima'),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _teleponC,
+              decoration: InputDecoration(
+                labelText: 'Nomor Telepon',
+                hintText: 'Contoh: 081234567890',
+                border: const OutlineInputBorder(),
+                filled: true,
+                fillColor: skema.surfaceContainerLow,
+              ),
+              keyboardType: TextInputType.phone,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              validator: _validasiTelepon,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _alamatC,
+              maxLines: 2,
+              decoration: InputDecoration(
+                labelText: 'Alamat Lengkap',
+                border: const OutlineInputBorder(),
+                filled: true,
+                fillColor: skema.surfaceContainerLow,
+              ),
+              validator: (v) => _wajib(v, 'Alamat lengkap'),
+            ),
+            const SizedBox(height: 12),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.black,
-                backgroundColor: Colors.white,
+                foregroundColor: skema.onSurface,
+                backgroundColor: skema.surfaceContainerLow,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(4),
                 ),
-                side: const BorderSide(color: Color(0xFFD1D5DB)),
+                side: BorderSide(color: skema.outline),
                 padding: const EdgeInsets.symmetric(
                   vertical: 14,
                   horizontal: 16,
@@ -243,17 +328,17 @@ class _FormPengirimanPageState extends State<FormPengirimanPage> {
             const SizedBox(height: 24),
             FilledButton(
               style: FilledButton.styleFrom(
-                backgroundColor: Colors.black,
-                foregroundColor: Colors.white,
+                backgroundColor: skema.primary,
+                foregroundColor: skema.onPrimary,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(4),
                 ),
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
-              onPressed: _simpan,
-              child: const Text(
-                'Simpan Pengiriman',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+              onPressed: _sedangMenyimpan ? null : _simpan,
+              child: Text(
+                _sedangMenyimpan ? 'Menyimpan...' : 'Simpan Pengiriman',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
               ),
             ),
           ],
